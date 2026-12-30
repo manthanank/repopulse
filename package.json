@@ -4,6 +4,14 @@
   "description": "Zero-runtime-dependency CLI and stdio MCP server for local git repo hygiene, GitHub account audits, live-demo URL probing, and ranked resume-highlight generation.",
   "license": "MIT",
   "author": "Manthan Ankolekar",
+  "homepage": "https://github.com/manthanank/repopulse#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/manthanank/repopulse.git"
+  },
+  "bugs": {
+    "url": "https://github.com/manthanank/repopulse/issues"
+  },
   "type": "module",
   "bin": {
     "repopulse": "./dist/cli.js"
