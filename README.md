@@ -1,5 +1,7 @@
 # repopulse
 
+**Docs & Overview:** https://repopulse-beta.vercel.app · **Case Study:** https://manthanank.dev/projects/repopulse
+
 Zero-runtime-dependency **CLI and stdio MCP server** for auditing local git workspaces, GitHub accounts/orgs, live demo URLs, and ranked resume highlights.
 
 ## Features
