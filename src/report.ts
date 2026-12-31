@@ -1,5 +1,25 @@
 import type { GitHubAuditReport, LocalScanSummary, UrlProbeResult } from "./types.js";
 
+function escMd(text: string): string {
+  return String(text ?? "")
+    .replaceAll("\r\n", " ")
+    .replaceAll("\n", " ")
+    .replaceAll("\r", " ")
+    .replaceAll("|", "\\|")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function safeMdUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    return u.toString().replaceAll("(", "%28").replaceAll(")", "%29");
+  } catch {
+    return null;
+  }
+}
+
 export function formatLocalTerminal(summary: LocalScanSummary): string {
   const lines = [
     `repopulse scan — ${summary.rootDir}`,
@@ -86,9 +106,12 @@ export function generateHygieneMarkdown(input: {
         "| ---: | --- | ---: | --- | --- | --- | --- |",
       );
       g.topHighlights.forEach((h, i) => {
-        const live = h.homepageUrl ? `[Live](${h.homepageUrl})` : "—";
+        const safeHome = h.homepageUrl ? safeMdUrl(h.homepageUrl) : null;
+        const safeRepo = safeMdUrl(h.url);
+        const live = safeHome ? `[Live](${safeHome})` : "—";
+        const repoLink = safeRepo ? `[${escMd(h.name)}](${safeRepo})` : escMd(h.name);
         parts.push(
-          `| ${i + 1} | [${h.name}](${h.url}) | ${h.score} | ${h.stars}★ / ${h.forks}⑂ | ${h.language ?? "—"} | ${live} | ${h.reasons.join(", ")} |`,
+          `| ${i + 1} | ${repoLink} | ${h.score} | ${h.stars}★ / ${h.forks}⑂ | ${escMd(h.language ?? "—")} | ${live} | ${escMd(h.reasons.join(", "))} |`,
         );
       });
       parts.push("");
@@ -151,7 +174,7 @@ export function generateHygieneMarkdown(input: {
     if (broken.length > 0) {
       parts.push("| URL | Status | Error |", "| --- | --- | --- |");
       for (const b of broken) {
-        parts.push(`| ${b.url} | ${b.status ?? "—"} | ${b.blockedReason ?? b.error ?? "Failed"} |`);
+        parts.push(`| ${escMd(b.url)} | ${b.status ?? "—"} | ${escMd(b.blockedReason ?? b.error ?? "Failed")} |`);
       }
       parts.push("");
     }

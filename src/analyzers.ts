@@ -47,8 +47,9 @@ export function detectNameTypos(repoName: string): Array<{ found: string; sugges
   const tokens = repoName.toLowerCase().split(/[-_./\s]+/).filter(Boolean);
   const hits: Array<{ found: string; suggestion: string }> = [];
   for (const tok of tokens) {
-    const fix = TYPO_DICTIONARY[tok];
-    if (fix) hits.push({ found: tok, suggestion: fix });
+    if (Object.hasOwn(TYPO_DICTIONARY, tok)) {
+      hits.push({ found: tok, suggestion: TYPO_DICTIONARY[tok]! });
+    }
   }
   return hits;
 }

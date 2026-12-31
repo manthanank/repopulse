@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { daysSince, detectDuplicateClusters, detectNameTypos } from "./analyzers.js";
 import type { HygieneFinding, LocalRepoReport, LocalScanSummary } from "./types.js";
@@ -33,8 +33,9 @@ function directorySizeBytes(dirPath: string, maxFiles = 2_000): number {
       if (seen >= maxFiles) break;
       const full = path.join(current, entry);
       try {
-        const st = statSync(full);
+        const st = lstatSync(full);
         seen += 1;
+        if (st.isSymbolicLink()) continue;
         if (st.isDirectory()) stack.push(full);
         else total += st.size;
       } catch {

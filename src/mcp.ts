@@ -77,6 +77,16 @@ const TOOL_DEFINITIONS = [
   },
 ] as const;
 
+function optionalBoundedNumber(value: unknown, min: number, max: number): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  return Math.min(max, Math.max(min, value));
+}
+
+function optionalBoundedInt(value: unknown, min: number, max: number): number | undefined {
+  const n = optionalBoundedNumber(value, min, max);
+  return n === undefined ? undefined : Math.trunc(n);
+}
+
 async function handleToolCall(
   name: string,
   args: Record<string, unknown>,
@@ -87,19 +97,19 @@ async function handleToolCall(
         const rootDir = typeof args.rootDir === "string" ? args.rootDir : "";
         if (!rootDir) throw new Error("rootDir is required");
         const summary = scanLocalProjects(rootDir, {
-          staleDays: typeof args.staleDays === "number" ? args.staleDays : undefined,
-          sizeWarnMb: typeof args.sizeWarnMb === "number" ? args.sizeWarnMb : undefined,
+          staleDays: optionalBoundedInt(args.staleDays, 1, 36_500),
+          sizeWarnMb: optionalBoundedNumber(args.sizeWarnMb, 1, 100_000),
         });
         return { content: [{ type: "text", text: JSON.stringify(summary, null, 2) }] };
       }
       case "audit_github_account": {
         const owner = typeof args.owner === "string" ? args.owner : "";
         if (!owner) throw new Error("owner is required");
-        const repos = fetchGitHubReposViaGh(owner, typeof args.limit === "number" ? args.limit : 300);
+        const repos = fetchGitHubReposViaGh(owner, optionalBoundedInt(args.limit, 1, 1_000) ?? 300);
         const report = buildGitHubAuditReport(owner, repos, {
-          staleDays: typeof args.staleDays === "number" ? args.staleDays : undefined,
-          sizeWarnMb: typeof args.sizeWarnMb === "number" ? args.sizeWarnMb : undefined,
-          topHighlights: typeof args.topHighlights === "number" ? args.topHighlights : undefined,
+          staleDays: optionalBoundedInt(args.staleDays, 1, 36_500),
+          sizeWarnMb: optionalBoundedNumber(args.sizeWarnMb, 1, 100_000),
+          topHighlights: optionalBoundedInt(args.topHighlights, 1, 100),
         });
         return { content: [{ type: "text", text: JSON.stringify(report, null, 2) }] };
       }
@@ -107,8 +117,8 @@ async function handleToolCall(
         const urls = Array.isArray(args.urls) ? args.urls.filter((u): u is string => typeof u === "string") : [];
         if (urls.length === 0) throw new Error("urls array must not be empty");
         const results = await probeUrls(urls, {
-          concurrency: typeof args.concurrency === "number" ? args.concurrency : undefined,
-          timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
+          concurrency: optionalBoundedInt(args.concurrency, 1, 20),
+          timeoutMs: optionalBoundedInt(args.timeoutMs, 500, 60_000),
         });
         return { content: [{ type: "text", text: JSON.stringify(results, null, 2) }] };
       }
@@ -119,7 +129,7 @@ async function handleToolCall(
           typeof args.owner === "string" && args.owner
             ? buildGitHubAuditReport(
                 args.owner,
-                fetchGitHubReposViaGh(args.owner, typeof args.limit === "number" ? args.limit : 300),
+                fetchGitHubReposViaGh(args.owner, optionalBoundedInt(args.limit, 1, 1_000) ?? 300),
               )
             : undefined;
         if (!local && !github) throw new Error("Provide rootDir and/or owner");
@@ -140,7 +150,12 @@ async function handleToolCall(
 }
 
 function send(msg: Record<string, unknown>) {
-  process.stdout.write(JSON.stringify(msg) + "\n");
+  if (!process.stdout.writable || process.stdout.destroyed) return;
+  try {
+    process.stdout.write(JSON.stringify(msg) + "\n");
+  } catch {
+    // Ignore broken-pipe writes when client disconnects early
+  }
 }
 
 /**
@@ -150,8 +165,14 @@ function send(msg: Record<string, unknown>) {
 export function startMcpStdioServer(): Promise<void> {
   return new Promise((resolve) => {
     const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+    const pending = new Set<Promise<void>>();
+    let closed = false;
 
-    rl.on("line", async (line) => {
+    const maybeResolve = () => {
+      if (closed && pending.size === 0) resolve();
+    };
+
+    const handleLine = async (line: string) => {
       const trimmed = line.trim();
       if (!trimmed) return;
       let req: JsonRpcRequest;
@@ -166,47 +187,66 @@ export function startMcpStdioServer(): Promise<void> {
         return;
       }
 
-      switch (req.method) {
-        case "initialize":
-          send({
-            jsonrpc: "2.0",
-            id: req.id,
-            result: {
-              protocolVersion: MCP_PROTOCOL_VERSION,
-              capabilities: { tools: {} },
-              serverInfo: { name: "repopulse", version: "0.1.0" },
-            },
-          });
-          break;
-        case "ping":
-          send({ jsonrpc: "2.0", id: req.id, result: {} });
-          break;
-        case "tools/list":
-          send({ jsonrpc: "2.0", id: req.id, result: { tools: TOOL_DEFINITIONS } });
-          break;
-        case "tools/call": {
-          const toolName = typeof req.params?.name === "string" ? req.params.name : "";
-          const toolArgs =
-            req.params?.arguments && typeof req.params.arguments === "object"
-              ? (req.params.arguments as Record<string, unknown>)
-              : {};
-          if (!toolName) {
-            send({ jsonrpc: "2.0", id: req.id, error: { code: -32602, message: "Missing tool name" } });
-            return;
+      try {
+        switch (req.method) {
+          case "initialize":
+            send({
+              jsonrpc: "2.0",
+              id: req.id,
+              result: {
+                protocolVersion: MCP_PROTOCOL_VERSION,
+                capabilities: { tools: {} },
+                serverInfo: { name: "repopulse", version: "0.1.0" },
+              },
+            });
+            break;
+          case "ping":
+            send({ jsonrpc: "2.0", id: req.id, result: {} });
+            break;
+          case "tools/list":
+            send({ jsonrpc: "2.0", id: req.id, result: { tools: TOOL_DEFINITIONS } });
+            break;
+          case "tools/call": {
+            const toolName = typeof req.params?.name === "string" ? req.params.name : "";
+            const toolArgs =
+              req.params?.arguments && typeof req.params.arguments === "object"
+                ? (req.params.arguments as Record<string, unknown>)
+                : {};
+            if (!toolName) {
+              send({ jsonrpc: "2.0", id: req.id, error: { code: -32602, message: "Missing tool name" } });
+              return;
+            }
+            const result = await handleToolCall(toolName, toolArgs);
+            send({ jsonrpc: "2.0", id: req.id, result });
+            break;
           }
-          const result = await handleToolCall(toolName, toolArgs);
-          send({ jsonrpc: "2.0", id: req.id, result });
-          break;
+          default:
+            send({
+              jsonrpc: "2.0",
+              id: req.id,
+              error: { code: -32601, message: `Method not found: ${req.method}` },
+            });
         }
-        default:
-          send({
-            jsonrpc: "2.0",
-            id: req.id,
-            error: { code: -32601, message: `Method not found: ${req.method}` },
-          });
+      } catch (err) {
+        send({
+          jsonrpc: "2.0",
+          id: req.id,
+          error: { code: -32603, message: err instanceof Error ? err.message : "Internal error" },
+        });
       }
+    };
+
+    rl.on("line", (line) => {
+      const task = handleLine(line).finally(() => {
+        pending.delete(task);
+        maybeResolve();
+      });
+      pending.add(task);
     });
 
-    rl.on("close", () => resolve());
+    rl.on("close", () => {
+      closed = true;
+      maybeResolve();
+    });
   });
 }

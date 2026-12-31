@@ -13,6 +13,7 @@
     "url": "https://github.com/manthanank/repopulse/issues"
   },
   "type": "module",
+  "sideEffects": false,
   "bin": {
     "repopulse": "./dist/cli.js"
   },

@@ -22,8 +22,11 @@ interface RawGhRepo {
 /** Parses raw JSON output from `gh repo list --json ...` into normalized inputs. */
 export function parseGhReposJson(rawJson: string): GitHubRepoInput[] {
   const cleaned = rawJson.replace(/^\uFEFF/, "");
-  const parsed = JSON.parse(cleaned) as RawGhRepo[];
-  return parsed.map((r) => ({
+  const parsed: unknown = JSON.parse(cleaned);
+  if (!Array.isArray(parsed)) {
+    throw new Error("Expected JSON array from gh repo list");
+  }
+  return (parsed as RawGhRepo[]).map((r) => ({
     name: r.name,
     url: r.url,
     description: r.description ?? null,
